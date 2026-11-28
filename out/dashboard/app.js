@@ -7,7 +7,7 @@
   var DATA = window.RADAR;
   if (!DATA) return;
   var app = document.getElementById('board');
-  var state = { q: '', category: 'all', tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
+  var state = { q: '', category: 'all', chain: 'all', minValue: 0, tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
 
   var usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   function fmtUsd(n) {
@@ -114,11 +114,15 @@
     if (params.get('q')) state.q = params.get('q');
     if (params.get('p')) state.selected = params.get('p');
     if (params.get('category')) state.category = params.get('category');
+    if (params.get('chain')) state.chain = params.get('chain');
+    if (params.get('min')) state.minValue = Number(params.get('min')) || 0;
   }
   function writeHash() {
     var params = new URLSearchParams();
     if (state.q) params.set('q', state.q);
     if (state.category !== 'all') params.set('category', state.category);
+    if (state.chain !== 'all') params.set('chain', state.chain);
+    if (state.minValue > 0) params.set('min', String(state.minValue));
     if (state.selected) params.set('p', state.selected);
     var next = params.toString();
     if (next) window.history.replaceState(null, '', '#' + next);
@@ -129,6 +133,8 @@
     var q = state.q.trim().toLowerCase();
     return DATA.rows.filter(function (r) {
       if (state.category !== 'all' && r.category !== state.category) return false;
+      if (state.chain !== 'all' && !(r.chains || []).some(function (c) { return c === state.chain; })) return false;
+      if (state.minValue > 0 && (r.implied_value_usd || 0) < state.minValue) return false;
       if (!q) return true;
       var hay = [r.name, r.slug, r.category, (r.chains || []).join(' ')].join(' ').toLowerCase();
       return hay.indexOf(q) >= 0;
@@ -184,11 +190,31 @@
       categories.map(function (c) { return el('option', { value: c, text: c, selected: c === state.category ? 'selected' : null }); })
     );
     select.addEventListener('change', function () { state.category = select.value; writeHash(); render(); });
+    var chains = Array.from(new Set(DATA.rows.reduce(function (acc, r) { return acc.concat(r.chains || []); }, []))).sort();
+    var chainSelect = el('select', { id: 'chain', 'aria-label': 'Filter by chain' },
+      el('option', { value: 'all', text: 'All chains' }),
+      chains.map(function (c) { return el('option', { value: c, text: c, selected: c === state.chain ? 'selected' : null }); })
+    );
+    chainSelect.addEventListener('change', function () { state.chain = chainSelect.value; writeHash(); render(); });
+    var TIERS = [
+      { v: 0, label: 'Any implied value' },
+      { v: 2e7, label: '$20M+' },
+      { v: 1e8, label: '$100M+' },
+      { v: 2.5e8, label: '$250M+' },
+      { v: 5e8, label: '$500M+' },
+      { v: 1e9, label: '$1B+' }
+    ];
+    var valueSelect = el('select', { id: 'minvalue', 'aria-label': 'Filter by minimum implied value' },
+      TIERS.map(function (t) { return el('option', { value: String(t.v), text: t.label, selected: state.minValue === t.v ? 'selected' : null }); })
+    );
+    valueSelect.addEventListener('change', function () { state.minValue = Number(valueSelect.value) || 0; writeHash(); render(); });
     var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { state.tab = 'pre-token'; render(); } });
     var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { state.tab = 'live'; render(); } });
     return el('div', { class: 'controls' },
       el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), select),
+      el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chainSelect),
+      el('div', { class: 'field' }, el('label', { for: 'minvalue', text: 'Min implied value' }), valueSelect),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
       el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
     );
@@ -209,7 +235,7 @@
       return el('div', { class: 'panel' }, el('div', { class: 'empty' },
         el('h2', { text: 'No protocol matches that filter' }),
         el('p', { text: 'Clear the search or pick another category to see the board again.' }),
-        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; writeHash(); render(); } })
+    el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; state.minValue = 0; writeHash(); render(); } })
       ));
     }
     var max = list[0].implied_value_usd || 1;
@@ -281,6 +307,29 @@
     );
   }
 
+  // Why this protocol still has no token: a deterministic read of its own figures — age, TVL,
+  // growth and category — with no name special-cased and no invented facts.
+  function whyNoToken(r) {
+    var age = r.age_days === null || r.age_days === undefined ? null : r.age_days;
+    var parts = [];
+    if (age !== null) {
+      if (age < 180) parts.push('it is young (' + fmtAge(age) + ' since listing), so its team is likely still shipping the product before any token event');
+      else if (age < 540) parts.push('it has run ' + fmtAge(age) + ' without a token, past the window where most new protocols launch one, which often means the airdrop is still being sized');
+      else parts.push('it has run ' + fmtAge(age) + ' with no token, long enough that a points program or token generation event may already be building quietly');
+    } else {
+      parts.push('its listing age is unknown, so the token timeline cannot be inferred from history');
+    }
+    if (r.change_7d !== null && r.change_7d !== undefined && r.change_7d >= 10) parts.push('TVL grew ' + fmtPct(r.change_7d) + ' in seven days — hot inflows are exactly when teams farm engagement before announcing a token');
+    else if (r.change_7d !== null && r.change_7d !== undefined && r.change_7d <= -10) parts.push('TVL fell ' + fmtPct(r.change_7d) + ' in seven days, so a token launch is unlikely until deposits return');
+    if ((r.tvl_usd || 0) >= 5e8) parts.push('with ' + fmtUsd(r.tvl_usd) + ' of TVL it is large enough that a token would be a major event, not a quiet release');
+    var c = (r.category || '').toLowerCase();
+    if (c.indexOf('bridge') >= 0 || c.indexOf('canonical') >= 0) parts.push('bridges rarely tokenise early because their security model must be proven first');
+    else if (c.indexOf('staking') >= 0 || c.indexOf('restak') >= 0) parts.push('staking and restaking protocols typically wait for a mature receipt market before issuing a governance token');
+    else if (c.indexOf('rwa') >= 0) parts.push('real-world-asset protocols face licensing hurdles, so their token timelines run longer than on-chain-native categories');
+    else if (c.indexOf('lend') >= 0 || c.indexOf('cdp') >= 0) parts.push('lending markets usually accrue value first and tokenise governance last');
+    return parts.join('; ') + '.';
+  }
+
   function modelPanel() {
     var m = DATA.model;
     return el('section', { class: 'panel model' },
@@ -322,6 +371,10 @@
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
       el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(impliedOf(row, DATA.model)) + (impliedOf(row, DATA.model) === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price.' })
+    ));
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'Why no token yet' }),
+      el('p', { class: 'why' }, el('b', { text: 'Read: ' }), whyNoToken(row))
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),

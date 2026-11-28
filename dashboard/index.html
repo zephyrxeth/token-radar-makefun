@@ -3,24 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Token Radar</title>
+<title>Token Radar — pre-token protocol board</title>
+<meta name="description" content="Every pre-token protocol on the watchlist, ranked by implied value, with a per-protocol farm plan.">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header>
-<h1>Token Radar</h1>
-<p>Token Tracking and Visualization</p>
-</header>
-<div>
-<select>
-</select>
-<input type="text" placeholder="Search tokens...">
-<div id="board"></div>
-<div class="detail-panel"></div>
-<footer>
-<p>&copy; 2023 MakeFun Hunt</p>
-</footer>
-</body>
+<noscript><p style="color:#e6e1d5;padding:2rem">Token Radar needs JavaScript to render the board from the bundled data. No network is used.</p></noscript>
+<div id="board" aria-busy="true"></div>
 <script src="data.js"></script>
 <script src="app.js"></script>
+</body>
 </html>
